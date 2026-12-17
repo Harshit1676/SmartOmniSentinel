@@ -211,6 +211,7 @@ async def get_snapshot(incident_id: str):
     )
 
 
+@router.head("/clips/incident/{incident_id}", include_in_schema=False)
 @router.get("/clips/incident/{incident_id}")
 async def get_clip_by_incident(incident_id: str):
     """

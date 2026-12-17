@@ -531,7 +531,7 @@
 
     <div class="threat-pill" id="threat-pill">
         <div class="threat-dot"></div>
-        <span id="threat-label">ALL CLEAR</span>
+        <span id="threat-label">Checking alerts</span>
     </div>
 
     <div class="header-right">
@@ -590,39 +590,32 @@
             <!-- CAM-01 -->
             <div class="camera-view" id="cam01-view">
                 <div class="cam-corners cam-scanlines" style="position:absolute;inset:0;z-index:4;pointer-events:none;"></div>
-                <img id="mobile-camera" src="cam_mobile.jpg" class="camera-video" style="object-fit:cover;display:none;" alt="CAM-01">
-                <video id="main-video-fallback" src="feed.mp4" autoplay loop muted class="camera-video" onerror="this.style.display='none';document.getElementById('vid-error').style.display='flex';"></video>
-                <div id="vid-error" class="camera-osd cam-offline" style="display:none;justify-content:center;align-items:center;background:#000;">
-                    <div style="background:rgba(0,0,0,.9);padding:10px 20px;border-radius:6px;color:var(--danger);font-size:12px;border:1px solid var(--danger-border);">Missing 'feed.mp4' in dashboard/</div>
-                </div>
+                <img id="laptop-webcam" class="camera-video" style="display:none" alt="Live laptop camera">
                 <!-- Threat Banner — shown on new incident -->
                 <div class="threat-banner" id="cam01-threat-banner">&#x26A0; THREAT DETECTED — IMMEDIATE REVIEW REQUIRED</div>
             <canvas id="roi-canvas" class="roi-canvas"></canvas>
                 <div id="roi-active-badge" class="roi-active-badge">&#x2B21; ACTIVE ZONE</div>
                 <div class="camera-osd">
                     <div class="osd-top">
-                        <div class="cam-label"><div class="cam-dot online"></div>CAM-01 &middot; Main Entrance</div>
-                        <div class="rec-badge">&#x25CF; REC</div>
+                        <div class="cam-label"><div class="cam-dot offline"></div>CAM-01 &middot; Laptop webcam</div>
                     </div>
                     <div class="osd-bottom">
-                        <div class="cam-stats">H.264 &middot; 1920&times;1080 &middot; 60 FPS</div>
-                        <div class="ai-badge"><div class="ai-badge-dot"></div>AI ENGINE ACTIVE</div>
+                        <div class="cam-stats">Waiting for feed</div>
                     </div>
                 </div>
             </div>
 
             <!-- CAM-02 -->
-            <div class="camera-view">
+            <div class="camera-view" id="cam02-view">
+                <div class="threat-banner">RECENT MODEL ALERT ? REVIEW FOOTAGE</div>
                 <div class="cam-corners cam-scanlines" style="position:absolute;inset:0;z-index:4;pointer-events:none;"></div>
-                <img id="laptop-webcam" src="cam_laptop.jpg" class="camera-video" style="object-fit:cover;" alt="CAM-02">
+                <img id="mobile-camera" class="camera-video" style="display:none" alt="Secondary video source">
                 <div class="camera-osd">
                     <div class="osd-top">
-                        <div class="cam-label"><div class="cam-dot online"></div>CAM-02 &middot; Parking Lot B</div>
-                        <div class="rec-badge">&#x25CF; REC</div>
+                        <div class="cam-label"><div class="cam-dot offline"></div>CAM-02 &middot; Secondary source</div>
                     </div>
                     <div class="osd-bottom">
-                        <div class="cam-stats">WebRTC &middot; 1280&times;720 &middot; 30 FPS</div>
-                        <div class="ai-badge"><div class="ai-badge-dot"></div>AI ENGINE ACTIVE</div>
+                        <div class="cam-stats">Waiting for feed</div>
                     </div>
                 </div>
             </div>
@@ -761,7 +754,8 @@
             <div class="btn-group">
                 <button class="btn btn-outline" onclick="updateIncident('DISMISS')">Dismiss Event</button>
                 <button class="btn btn-confirm" onclick="updateIncident('CONFIRM')">Confirm Incident</button>
-                <button class="btn btn-escalate" onclick="simulateEscalation()">Escalate to Guard</button>
+                <button class="btn btn-escalate" onclick="updateIncident('ESCALATE', this)">Escalate by email</button>
+                <a id="draft-email" class="btn btn-outline" style="display:none" target="_blank" rel="noopener noreferrer">Open Gmail draft</a>
             </div>
         </div>
     </div>
@@ -774,8 +768,8 @@
 </div>
 
 <script>
-    const API_URL = 'http://localhost:8000/api/v1';
-    const WS_URL  = 'ws://localhost:8000/api/v1/ws/events';
+    const API_URL = (location.pathname.startsWith('/dashboard/') ? location.origin : 'http://localhost:8000') + '/api/v1';
+    const WS_URL  = API_URL.replace(/^http/, 'ws') + '/ws/events';
     let authToken = null;
     let currentIncidentId = null;
     let lastIncidentCount = 0;
@@ -797,40 +791,23 @@
         }
     }
 
-    function updateThreatLevel(emergCount) {
-        const pill = document.getElementById('threat-pill');
-        const label = document.getElementById('threat-label');
-        pill.className = 'threat-pill';
-        if (emergCount >= 1) { pill.classList.add('red'); label.innerText = 'ACTIVE THREAT'; }
-        else { label.innerText = 'ALL CLEAR'; }
+    const recentAlertMs = 12000;
+    let webcamId = null;
+
+    function isRecentAlert(incident, now) {
+        const age = now - parseUtcDate(incident.detected_at).getTime();
+        return age >= 0 && age < recentAlertMs && incident.risk_score >= 30 &&
+            ['EMERGENCY', 'PENDING_REVIEW', 'ACTIVE_REVIEW'].includes(incident.status);
     }
 
-    // ── Camera Threat Flash ─────────────────────────────────────────────
-    // cameraEl: the .camera-view DOM element to alert on
-    // autoResetMs: how long before the alert clears (default 12s)
-    let _threatResetTimers = {};
-    function flashCameraAlert(cameraEl, autoResetMs = 12000) {
-        if (!cameraEl) return;
-        // Remove then re-add so repeated events re-trigger the animation
-        cameraEl.classList.remove('threat-active');
-        void cameraEl.offsetWidth; // force reflow to restart animation
-        cameraEl.classList.add('threat-active');
-
-        // Clear any previous auto-reset
-        const key = cameraEl.id;
-        if (_threatResetTimers[key]) clearTimeout(_threatResetTimers[key]);
-        _threatResetTimers[key] = setTimeout(() => {
-            cameraEl.classList.remove('threat-active');
-        }, autoResetMs);
-    }
-
-    // Map camera_name → DOM element id (extend as you add cameras)
-    function getCameraViewForIncident(inc) {
-        // In the current demo all incidents come from the one registered camera.
-        // The camera_id field in the incident lets us be precise.
-        // For now, any HIGH/EMERGENCY incident flashes CAM-01.
-        if (inc.risk_score >= 30) return document.getElementById('cam01-view');
-        return null;
+    async function loadWebcamId() {
+        const response = await fetch(API_URL + '/cameras?page_size=100', {
+            headers: { Authorization: 'Bearer ' + authToken }
+        });
+        if (response.ok) {
+            const cameras = (await response.json()).items;
+            webcamId = cameras.find(camera => camera.name === 'Laptop Webcam')?.id;
+        }
     }
 
     function connectWebSocket() {
@@ -843,12 +820,11 @@
             let msg; try { msg = JSON.parse(e.data); } catch { return; }
             const type = msg.event_type, payload = msg.payload || {};
             if (type === 'PING') { socket.send(JSON.stringify({ event_type: 'PONG' })); }
-            else if (type === 'INCIDENT_CREATED') { playAlertBeep(); prependIncidentCard(payload); lastIncidentCount++; }
+            else if (type === 'INCIDENT_CREATED') { fetchIncidents(); }
             else if (type === 'EVIDENCE_READY') { if (currentIncidentId === String(payload.incident_id)) openDetail(currentIncidentId); }
             else if (type === 'ALERT_SEVERITY_CHANGED') { fetchIncidents(); }
-            else if (type === 'CAMERA_STATUS_CHANGED') { document.getElementById('stat-cams').innerText = payload.new_status === 'ONLINE' ? 1 : 0; }
             else if (type === 'INCIDENT_RESOLVED') { const card = document.getElementById(`card-${payload.incident_id}`); if (card) { card.style.opacity='0'; card.style.transition='opacity .4s'; setTimeout(()=>card.remove(),400); } }
-            else if (type === 'CONNECTED') { if (payload.active_incidents !== undefined) { document.getElementById('stat-emerg').innerText = payload.active_incidents; updateThreatLevel(payload.active_incidents); } }
+            else if (type === 'CONNECTED') { fetchIncidents(); }
         };
         socket.onclose = () => { setWsStatus('reconnecting'); _wsReconnectTimer = setTimeout(connectWebSocket, 3000); };
         socket.onerror = (err) => { console.error('[WS]', err); socket.close(); };
@@ -861,39 +837,6 @@
         const d = new Date(s); return isNaN(d.getTime()) ? new Date(dateStr) : d;
     }
 
-    function prependIncidentCard(inc) {
-        // Flash the camera that detected this incident
-        flashCameraAlert(getCameraViewForIncident(inc));
-
-        const container = document.getElementById('alerts-container');
-        let riskClass = 'risk-low';
-        if (inc.risk_score >= 65) riskClass = 'risk-high';
-        else if (inc.risk_score >= 30) riskClass = 'risk-med';
-        const tagClass = (inc.severity === 'HIGH' || inc.severity === 'CRITICAL') ? 'tag-emergency' : 'tag-review';
-        const timeStr = parseUtcDate(inc.detected_at).toLocaleTimeString('en-US', { hour12: false });
-        const newCard = document.createElement('div');
-        newCard.id = `card-${inc.incident_id}`;
-        newCard.className = `event-card ${riskClass}`;
-        newCard.style.cssText = 'opacity:0;transform:translateY(-10px);transition:all .4s;';
-        newCard.onclick = () => openDetail(String(inc.incident_id));
-        newCard.innerHTML = `
-            <div class="event-top">
-                <div class="event-title">${inc.event_type.replace('_',' ')} <span style="background:var(--danger);color:#fff;padding:2px 6px;border-radius:4px;font-size:9px;">NEW</span></div>
-                <div class="event-time">${timeStr}</div>
-            </div>
-            <div class="event-meta">
-                <span>Risk <span class="meta-val">${inc.risk_score}</span></span>
-                <span>Conf <span class="meta-val">${(inc.confidence*100).toFixed(0)}%</span></span>
-            </div>
-            <div class="event-tag ${tagClass}">${inc.severity}</div>`;
-        container.prepend(newCard);
-        requestAnimationFrame(() => { newCard.style.opacity='1'; newCard.style.transform='translateY(0)'; });
-        const emerg = document.querySelectorAll('.event-card.risk-high').length;
-        document.getElementById('stat-emerg').innerText = emerg;
-        document.getElementById('stat-review').innerText = document.querySelectorAll('.tag-review').length;
-        updateThreatLevel(emerg);
-    }
-
     function playAlertBeep() {
         try {
             const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -903,7 +846,41 @@
         } catch(e) {}
     }
 
+    const activePreviews = new Set();
+
+    async function updatePreview(imageId, file) {
+        const img = document.getElementById(imageId);
+        const panel = img.closest('.camera-view');
+        let nextUrl;
+        try {
+            const response = await fetch(file, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+            const age = Date.parse(response.headers.get('Date')) - Date.parse(response.headers.get('Last-Modified'));
+            if (response.ok && Number.isFinite(age) && age <= 5000) {
+                nextUrl = URL.createObjectURL(await response.blob());
+            }
+        } catch {
+            // A stopped or disconnected source has no current preview.
+        }
+        const oldUrl = img.getAttribute('src');
+        if (nextUrl) {
+            img.src = nextUrl;
+            activePreviews.add(imageId);
+        } else {
+            img.removeAttribute('src');
+            activePreviews.delete(imageId);
+        }
+        if (oldUrl) URL.revokeObjectURL(oldUrl);
+        img.style.display = nextUrl ? 'block' : 'none';
+        panel.classList.toggle('cam-offline', !nextUrl);
+        panel.querySelector('.cam-dot').className = 'cam-dot ' + (nextUrl ? 'online' : 'offline');
+        panel.querySelector('.cam-stats').textContent = nextUrl ? 'Receiving frames' : 'No active feed';
+        document.getElementById('stat-cams').textContent = activePreviews.size;
+        setTimeout(() => updatePreview(imageId, file), nextUrl ? 250 : 2000);
+    }
+
     async function init() {
+        updatePreview('mobile-camera', 'cam_mobile.jpg');
+        updatePreview('laptop-webcam', 'cam_laptop.jpg');
         let attempts = 0;
         const maxAttempts = 5;
         while (attempts < maxAttempts) {
@@ -923,7 +900,7 @@
                     await new Promise(r => setTimeout(r, 1200));
                 } else {
                     document.getElementById('alerts-container').innerHTML =
-                        `<div style="padding:20px;color:var(--danger);text-align:center;border:1px solid var(--danger-border);border-radius:8px;background:var(--danger-dim);">Cannot connect to API on port 8000.</div>`;
+                        `<div style="padding:20px;color:var(--danger);text-align:center;border:1px solid var(--danger-border);border-radius:8px;background:var(--danger-dim);">Dashboard sign-in failed. Check that the API and demo account are available.</div>`;
                     return;
                 }
             }
@@ -932,19 +909,6 @@
             await fetchIncidents(); await fetchSystemStatus(); await loadConfig();
             connectWebSocket();
             setInterval(fetchIncidents, 2000);
-            let _mobileErrCount = 0;
-            setInterval(() => {
-                const img = document.getElementById('laptop-webcam');
-                if (img) img.src = 'cam_laptop.jpg?t=' + Date.now();
-                const mobileImg = document.getElementById('mobile-camera');
-                const fallback  = document.getElementById('main-video-fallback');
-                if (mobileImg) {
-                    const t = new Image();
-                    t.onload = () => { _mobileErrCount=0; mobileImg.src=t.src; mobileImg.style.display='block'; if(fallback) fallback.style.display='none'; };
-                    t.onerror = () => { _mobileErrCount++; if(_mobileErrCount>=5){ mobileImg.style.display='none'; if(fallback) fallback.style.display='block'; } };
-                    t.src = 'cam_mobile.jpg?t=' + Date.now();
-                }
-            }, 150);
         } catch(e) { console.error('Init error:', e); }
     }
 
@@ -953,25 +917,33 @@
             const res  = await fetch(`${API_URL}/incidents?page_size=30`, { headers: {'Authorization':`Bearer ${authToken}`} });
             const data = await res.json();
             let emerg = 0, review = 0, html = '';
-            let hasActiveThreat = false;
-            let activeThreatIncident = null;
+            if (!webcamId) await loadWebcamId();
+            const now = Date.now();
+            const recent = data.items.filter(inc => isRecentAlert(inc, now));
+            document.getElementById('threat-pill').classList.toggle('red', recent.length > 0);
+            document.getElementById('threat-label').textContent = recent.length ? 'RECENT ALERT' : 'NO RECENT ALERTS';
+            document.getElementById('cam01-view').classList.toggle('threat-active',
+                activePreviews.has('laptop-webcam') && recent.some(inc => inc.camera_id === webcamId));
+            const second = document.getElementById('cam02-view');
+            let secondAlert = false;
+            if (recent.length && activePreviews.has('mobile-camera')) {
+                const source = await fetch('cam_mobile.source.json', {cache:'no-store'});
+                if (source.ok) {
+                    const {camera_id} = await source.json();
+                    secondAlert = recent.some(inc => inc.camera_id === camera_id);
+                }
+            }
+            second.classList.toggle('threat-active', secondAlert);
+
 
             data.items.forEach((inc, index) => {
                 if (inc.status === 'EMERGENCY') emerg++;
                 if (inc.status === 'PENDING_REVIEW' || inc.status === 'ACTIVE_REVIEW') review++;
-                const timeStr  = parseUtcDate(inc.detected_at).toLocaleTimeString('en-US',{hour12:false});
+                const timeStr  = parseUtcDate(inc.detected_at).toLocaleString(undefined, {dateStyle:"short", timeStyle:"medium"});
                 let riskClass  = inc.risk_score >= 65 ? 'risk-high' : inc.risk_score >= 30 ? 'risk-med' : 'risk-low';
                 let tagClass   = inc.status === 'EMERGENCY' ? 'tag-emergency' : 'tag-review';
-                const isNew    = index === 0 ? `<span style="background:var(--danger);color:#fff;padding:2px 6px;border-radius:4px;font-size:9px;">NEW</span>` : '';
+                const isNew    = index === 0 && now - parseUtcDate(inc.detected_at).getTime() < recentAlertMs ? `<span style="background:var(--danger);color:#fff;padding:2px 6px;border-radius:4px;font-size:9px;">NEW</span>` : '';
                 
-                // If it's an unresolved high risk incident, flag it for camera highlight
-                if ((inc.status === 'EMERGENCY' || inc.status === 'PENDING_REVIEW') && inc.risk_score >= 30) {
-                    if (!hasActiveThreat) {
-                        hasActiveThreat = true;
-                        activeThreatIncident = inc;
-                    }
-                }
-
                 html += `<div class="event-card ${riskClass}" onclick="openDetail('${inc.id}')">
                     <div class="event-top"><div class="event-title">${inc.event_type.replace('_',' ')} ${isNew}</div><div class="event-time">${timeStr}</div></div>
                     <div class="event-meta"><span>Risk <span class="meta-val">${inc.risk_score}</span></span><span>Conf <span class="meta-val">${(inc.confidence_at_alert*100).toFixed(0)}%</span></span></div>
@@ -980,29 +952,20 @@
             });
             document.getElementById('stat-emerg').innerText  = emerg;
             document.getElementById('stat-review').innerText = review;
-            document.getElementById('stat-cams').innerText   = '1';
-            updateThreatLevel(emerg);
-            
-            // If there's an active threat on load, make sure the camera is glowing
-            if (hasActiveThreat && activeThreatIncident) {
-                const camView = getCameraViewForIncident(activeThreatIncident);
-                if (camView && !camView.classList.contains('threat-active')) {
-                    flashCameraAlert(camView, 9999999); // Stay highlighted until resolved
-                }
-            } else {
-                // Clear highlight if no threats
-                const cam01 = document.getElementById('cam01-view');
-                if (cam01) cam01.classList.remove('threat-active');
-            }
-
             if (data.total > lastIncidentCount && lastIncidentCount > 0) playAlertBeep();
             lastIncidentCount = data.total;
             const container = document.getElementById('alerts-container');
             if (container.innerHTML !== html) container.innerHTML = html;
-        } catch (err) { console.error('Failed to fetch incidents', err); }
+        } catch (err) {
+            document.getElementById('cam01-view').classList.remove('threat-active');
+            document.getElementById('threat-pill').classList.remove('red');
+            document.getElementById('threat-label').textContent = 'ALERT STATUS UNAVAILABLE';
+            console.error('Failed to fetch incidents', err);
+        }
     }
 
     async function openDetail(id) {
+        document.getElementById('draft-email').style.display = 'none';
         currentIncidentId = id;
         document.getElementById('detail-pane').style.display = 'flex';
         const evImg = document.getElementById('evidence-img');
@@ -1010,6 +973,13 @@
         const evTag = document.getElementById('evidence-tag');
         if (evImg && evVid) {
             const videoUrl = `${API_URL}/evidence/clips/incident/${id}?t=${Date.now()}`;
+            evVid.onerror = () => {
+                if (currentIncidentId !== id || !evVid.getAttribute('src')) return;
+                evVid.style.display='none';
+                evImg.style.display='block';
+                evImg.src=API_URL+'/evidence/snapshots/'+id;
+                if (evTag) evTag.innerText='Evidence snapshot';
+            };
             fetch(videoUrl,{method:'HEAD',headers:{'Authorization':`Bearer ${authToken}`}})
             .then(res => {
                 if (res.ok) { evImg.style.display='none'; evVid.style.display='block'; evVid.src=videoUrl; if(evTag) evTag.innerText='EVIDENCE_CLIP.MP4'; }
@@ -1045,7 +1015,7 @@
             statusEl.style.color  = inc.status === 'EMERGENCY' ? 'var(--danger)' : inc.status.includes('REVIEW') ? 'var(--warning)' : 'var(--text-primary)';
 
             const lockedBadge = document.getElementById('det-locked-badge');
-            lockedBadge.style.display = (inc.status === 'EMERGENCY' || inc.risk_score >= 65) ? 'inline-flex' : 'none';
+            lockedBadge.style.display = inc.is_locked ? 'inline-flex' : 'none';
 
             // AI Summary
             const summaryEl = document.getElementById('det-ai-summary');
@@ -1055,14 +1025,8 @@
                     summaryEl.classList.add('loaded'); summaryEl.innerText = inc.notes;
                     if (pulseDot) pulseDot.classList.remove('loading');
                 } else {
-                    summaryEl.classList.remove('loaded'); summaryEl.innerText = 'Generating AI summary...';
-                    if (pulseDot) pulseDot.classList.add('loading');
-                    let dots = 0;
-                    const loadingInterval = setInterval(() => {
-                        dots = (dots+1) % 4;
-                        if (summaryEl.innerText.startsWith('Generating')) summaryEl.innerText = 'Generating AI summary'+'.'.repeat(dots);
-                        else clearInterval(loadingInterval);
-                    }, 400);
+                    summaryEl.innerText = 'Review the captured footage. No summary available.';
+                    if (pulseDot) pulseDot.classList.remove('loading');
                 }
             }
             if (window._modalPollTimer) clearInterval(window._modalPollTimer);
@@ -1086,39 +1050,30 @@
         document.getElementById('detail-pane').style.display = 'none';
     }
 
-    async function updateIncident(action) {
-        if (!currentIncidentId) return;
+    async function updateIncident(action, button) {
+        if (!currentIncidentId || button?.disabled) return;
+        if (button) button.disabled = true;
         try {
-            await fetch(`${API_URL}/review/${currentIncidentId}/action`, {
-                method:'POST', headers:{'Content-Type':'application/json','Authorization':`Bearer ${authToken}`},
-                body: JSON.stringify({action:action, notes:"Operator review"})
+            const res = await fetch(`${API_URL}/review/${currentIncidentId}/action`, {
+                method: 'POST', headers: {'Content-Type':'application/json','Authorization':`Bearer ${authToken}`},
+                body: JSON.stringify({action, notes:"Operator review"})
             });
-            closeDetail(); fetchIncidents();
-        } catch(err) { alert("Review failed."); }
-    }
-
-    async function simulateEscalation() {
-        const overlay  = document.getElementById('sms-overlay');
-        const terminal = document.getElementById('sms-terminal');
-        overlay.style.display = 'flex'; terminal.innerHTML = '';
-        const summaryEl  = document.getElementById('det-ai-summary');
-        const summaryText = (summaryEl && summaryEl.innerText && !summaryEl.innerText.includes('No AI summary'))
-            ? summaryEl.innerText : 'Emergency Alert: Violent interaction detected at Main Entrance.';
-        const lines = [
-            "> [SYSTEM] Initiating emergency dispatch protocol...",
-            "> [API] Updating incident status to ESCALATED...",
-            "> [SMS] Connecting to SMS Gateway (555-0199)...",
-            `> <span style='color:#60a5fa'>[SMS-PAYLOAD] Dispatching AI Brief: "${summaryText}"</span>`,
-            "> <span style='color:var(--success)'>[SMS] SUCCESS: Summary &amp; location broadcast to Guard Dispatch.</span>",
-            "> <span style='color:var(--success)'>[SYSTEM] Escalation complete. Operational alert resolved.</span>"
-        ];
-        for (let i = 0; i < lines.length; i++) {
-            setTimeout(() => {
-                terminal.innerHTML += lines[i] + '<br>';
-                try { const ctx=new(window.AudioContext||window.webkitAudioContext)(); const osc=ctx.createOscillator(); osc.type='square'; osc.frequency.setValueAtTime(1200+(i*100),ctx.currentTime); osc.connect(ctx.destination); osc.start(); osc.stop(ctx.currentTime+.05); } catch(e){}
-                if (i === lines.length-1) setTimeout(() => { overlay.style.display='none'; updateIncident('ESCALATE'); }, 1600);
-            }, i * 650);
-        }
+            if (!res.ok) throw new Error('Review request failed (HTTP ' + res.status + ')');
+            const result = await res.json();
+            if (action === 'ESCALATE') {
+                if (result.email_draft) {
+                    const link = document.getElementById('draft-email');
+                    link.href = 'https://mail.google.com/mail/?' + new URLSearchParams({view:'cm',fs:'1',...result.email_draft});
+                    link.style.display = 'inline-flex';
+                    alert('Escalation recorded. Email was not sent. Click Open Gmail draft, then Send in Gmail.');
+                    return;
+                }
+                const channels = Object.entries(result.notification_status || {});
+                alert('Escalation recorded.\n' + channels.map(([name,status]) => name + ': ' + status).join('\n'));
+            }
+            closeDetail(); await fetchIncidents();
+        } catch(err) { alert(err.message); }
+        finally { if (button) button.disabled = false; }
     }
 
     async function fetchSystemStatus() {

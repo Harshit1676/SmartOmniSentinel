@@ -31,6 +31,8 @@ class ReviewQueueItem(BaseModel):
 
 
 class ReviewActionResponse(OrmBase):
+    notification_status: dict[str, str] | None = None
+    email_draft: dict[str, str] | None = None
     id: uuid.UUID
     incident_id: uuid.UUID
     reviewer_id: uuid.UUID

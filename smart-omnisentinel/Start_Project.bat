@@ -1,6 +1,10 @@
 @echo off
+setlocal EnableExtensions
 cd /d "%~dp0"
 set OLLAMA_MODELS=%~dp0models\ollama
+set "PATH=%~dp0..\.venv\Scripts;%PATH%"
+set "PYTHONUTF8=1"
+set "YOLO_CONFIG_DIR=%~dp0data\ultralytics"
 color 0A
 title SmartOmniSentinel Project Launcher
 
@@ -8,81 +12,48 @@ echo ========================================================
 echo         SMART OMNI SENTINEL - PROJECT LAUNCHER
 echo ========================================================
 echo.
-echo Starting FastAPI Backend Server (Port 8000)...
-start "SmartOmniSentinel Backend" cmd /c "uvicorn api.main:app --host 0.0.0.0 --port 8000"
+docker compose up -d --wait postgres || exit /b 1
+python -m alembic upgrade head || exit /b 1
+python create_admin.py || exit /b 1
 
-echo Starting Dashboard Web Server (Port 3000)...
-start "SmartOmniSentinel Dashboard" cmd /c "python -m http.server 3000 --directory dashboard"
+echo Starting SmartOmniSentinel at http://127.0.0.1:8765/dashboard/
+powershell -NoProfile -Command "try { if ((Invoke-RestMethod 'http://127.0.0.1:8765/openapi.json' -TimeoutSec 2).info.title -eq 'SmartOmniSentinel') {exit 0} } catch {}; exit 1"
+if errorlevel 1 start "SmartOmniSentinel Backend" python -m uvicorn api.main:app --host 127.0.0.1 --port 8765
+powershell -NoProfile -Command "for ($i=0;$i -lt 30;$i++) { try { $spec=Invoke-RestMethod 'http://127.0.0.1:8765/openapi.json' -TimeoutSec 2; if ($spec.info.title -eq 'SmartOmniSentinel' -and (Invoke-RestMethod 'http://127.0.0.1:8765/api/v1/health/ready').status -eq 'ready') {exit 0} } catch {} Start-Sleep 1 }; exit 1" || exit /b 1
+start "" http://127.0.0.1:8765/dashboard/
 
-echo Starting Local Ollama LLM Server (Port 11434)...
-start "SmartOmniSentinel Ollama LLM" cmd /c "set OLLAMA_MODELS=%~dp0models\ollama && ollama serve"
+if /I "%~1"=="replay" goto demo
+if /I "%~1"=="class" goto sourceMenu
+echo Starting laptop webcam on CAM-01...
+powershell -NoProfile -Command "if ((Test-Path 'dashboard/cam_laptop.jpg') -and ((Get-Date) - (Get-Item 'dashboard/cam_laptop.jpg').LastWriteTime).TotalSeconds -lt 5) {exit 0}; exit 1"
+if errorlevel 1 start "SmartOmniSentinel Webcam" python scripts/demo_ingest.py --video 0 --camera "Laptop Webcam" --live_frame dashboard/cam_laptop.jpg --engine pose --no-llm
+:sourceMenu
+echo Optional second source for CAM-02:
+echo [0] No second source
+echo [1] Recorded fight detection sample
+echo [2] Local video file
+echo [3] DroidCam mobile phone
+choice /C 0123 /N /T 10 /D 0 /M "Select second source [0-3] (default 0): "
+if errorlevel 4 goto mobile
+if errorlevel 3 goto file
+if errorlevel 2 goto demo
+exit /b 0
 
-echo.
-echo Servers started successfully!
-echo Waiting 5 seconds for backend to initialize...
-timeout /t 5 /nobreak >nul
+:demo
+set "VIDEO=data/class_demo/file_003771.mp4"
+set "CAMERA=Recorded Sample"
+goto ingest
 
-echo Opening browser to http://localhost:3000...
-start http://localhost:3000
+:file
+set /p "VIDEO=Enter video file path: "
+if not exist "%VIDEO%" exit /b 1
+set "CAMERA=Local Video"
+goto ingest
 
-echo.
-echo ========================================================
-echo Select Video Input Source for Main Entrance:
-echo [1] DroidCam Mobile Phone (Live Stream)
-echo [2] Demo Video File (your_video.mp4)
-echo [3] Real Fight Video File (real_fight.mp4)
-echo ========================================================
-set /p SOURCE_CHOICE="Select option [1, 2, or 3, default: 1]: "
+:mobile
+set /p "DROID_IP=Enter the DroidCam IP address: "
+set "VIDEO=http://%DROID_IP%:4747/video"
+set "CAMERA=Main Entrance"
 
-if "%SOURCE_CHOICE%"=="2" (
-    echo Starting AI Camera Engine - Video File Ingest - using your_video.mp4...
-    start "SmartOmniSentinel AI (Video)" cmd /k python scripts/demo_ingest.py --video your_video.mp4 --camera "Main Entrance" --live_frame dashboard/cam_mobile.jpg --engine pose
-) else if "%SOURCE_CHOICE%"=="3" (
-    echo Starting AI Camera Engine - Video File Ingest - using real_fight.mp4...
-    start "SmartOmniSentinel AI (Video)" cmd /k python scripts/demo_ingest.py --video real_fight.mp4 --camera "Main Entrance" --live_frame dashboard/cam_mobile.jpg --engine pose
-) else (
-    REM DroidCam IP address configuration
-    set DEFAULT_IP=192.168.137.120
-    echo.
-    echo Please enter the DroidCam IP Address shown on your phone's DroidCam app.
-    set /p DROID_IP="IP Address [default: %DEFAULT_IP%]: "
-    if "%DROID_IP%"=="" set DROID_IP=%DEFAULT_IP%
-
-    echo Starting AI Camera Engine - Mobile Camera Ingest - using http://%DROID_IP%:4747/video...
-    start "SmartOmniSentinel AI (Mobile)" cmd /k python scripts/demo_ingest.py --video http://%DROID_IP%:4747/video --camera "Main Entrance" --live_frame dashboard/cam_mobile.jpg --engine pose
-)
-
-echo Starting AI Camera Engine (Laptop Webcam Ingest)...
-::start "SmartOmniSentinel AI (Laptop)" cmd /k "python scripts/demo_ingest.py --video 0 --camera "Parking Lot B" --live_frame dashboard/cam_laptop.jpg --engine pose"
-
-:: ============================================================================== 
-:: HOW TO SWITCH AI ENGINES (MODELS)
-:: ==============================================================================
-:: You can now easily switch between the two models by changing "--engine pose" above:
-:: 
-:: Option 1: "--engine pose" (DEFAULT)
-::   Uses YOLOv8 + GRU. Zero lag. Perfect for edge devices. Accurate snapshots.
-::
-:: Option 2: "--engine cnn"
-::   Uses the heavy RWF-2000 3D CNN. Highly accurate, but requires a powerful GPU.
-::   If your system lags, it will skip frames and perform poorly.
-:: ==============================================================================
-
-:: ============================================================================== 
-:: HOW TO RUN THE SKELETON VIEW (demo_live.py) INSTEAD
-:: ==============================================================================
-:: A camera can only be opened by one script at a time.
-:: 
-:: If you want to show the judges the live AI Skeleton tracking popup window, 
-:: ADD a double-colon (::) in front of the demo_ingest.py line above to mute it.
-:: Then, REMOVE the double-colon from one of the demo_live.py lines below:
-::
-:: For Mobile Camera Skeleton Demo:
-::python scripts/demo_live.py --video "http://%DROID_IP%:4747/video"
-::
-::For Laptop Webcam Skeleton Demo (Uncomment line below):
-::python scripts/demo_live.py --video 0
-:: ==============================================================================
-
-pause
- 
+:ingest
+python scripts/demo_ingest.py --video "%VIDEO%" --camera "%CAMERA%" --live_frame dashboard/cam_mobile.jpg --engine pose --no-llm

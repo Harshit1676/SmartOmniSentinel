@@ -1,0 +1,6 @@
+/.venv/
+/.env
+/smart-omnisentinel/dashboard/cam_*.jpg
+/smart-omnisentinel/dashboard/cam_*.source.json
+/smart-omnisentinel/ml/checkpoints/*.zip
+/smart-omnisentinel/ml/training/SmartOmniSentinel_GPU.ipynb

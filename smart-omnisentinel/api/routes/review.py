@@ -8,6 +8,7 @@ All actions are logged to the audit trail.
 
 from __future__ import annotations
 
+import asyncio
 import glob
 import shutil
 import uuid
@@ -16,13 +17,15 @@ from pathlib import Path
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
-from sqlalchemy import select
+from sqlalchemy import select, update
+from db.models.evidence_clip import EvidenceClip
 from sqlalchemy.orm import selectinload
 
 from api.dependencies import DBSession, Pagination, require_role
 from api.schemas.common import PaginatedResponse
 from api.schemas.review import ReviewActionRequest, ReviewActionResponse, ReviewQueueItem
 from core.constants import (
+    Severity,
     IncidentStatus,
     ReviewAction,
     UserRole,
@@ -168,6 +171,7 @@ async def submit_review_action(
     # Lock evidence on CONFIRM or ESCALATE
     if body.action in (ReviewAction.CONFIRM, ReviewAction.ESCALATE):
         incident.is_locked = True
+        await db.execute(update(EvidenceClip).where(EvidenceClip.incident_id == incident.id).values(is_locked=True))
 
     # ── ML Training Export ───────────────────────────────────────────────────
     # FALSE_POSITIVE → copy to ml_training/false_positives/ (NonFight samples)
@@ -181,12 +185,6 @@ async def submit_review_action(
         background_tasks.add_task(
             _export_clip_to_ml, incident, ML_CONFIRMED_DIR, "Confirmed Fights"
         )
-
-    # Dispatch real-world SMS/Email alerts on ESCALATE
-    if body.action == ReviewAction.ESCALATE:
-        from services.alert_manager.notifier import NotificationService
-        notifier = NotificationService()
-        background_tasks.add_task(notifier.dispatch_emergency_alert, incident)
 
     # Record the review action
     review_record = ReviewActionRecord(
@@ -235,7 +233,16 @@ async def submit_review_action(
         action=body.action,
         reviewer=current_user.email,
     )
-    return ReviewActionResponse.model_validate(review_record)
+    response = ReviewActionResponse.model_validate(review_record)
+    if body.action == ReviewAction.ESCALATE:
+        from services.alert_manager.notifier import NotificationService
+        await db.commit()
+        notifier = NotificationService()
+        response.notification_status = await asyncio.to_thread(notifier.dispatch_emergency_alert, incident)
+        recipients = notifier.settings.notifications.alert_recipients
+        if recipients and response.notification_status["Email"] != "accepted":
+            response.email_draft = {"to": recipients[0], **notifier.email_content(incident)}
+    return response
 
 
 @router.get("/history", response_model=PaginatedResponse[ReviewActionResponse])

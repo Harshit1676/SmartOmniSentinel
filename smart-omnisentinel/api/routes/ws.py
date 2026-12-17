@@ -118,17 +118,6 @@ async def _send_connected_snapshot(websocket: WebSocket) -> None:
 
     factory = get_session_factory()
     async with factory() as db:
-        # Active incidents
-        active_inc = await db.execute(
-            select(func.count()).where(
-                func.cast(IncidentStatus.EMERGENCY, type_=None) is not None
-            )
-        )
-        # Simpler approach: count by status
-        pending_result = await db.execute(
-            select(func.count(IncidentStatus.PENDING_REVIEW))
-        )
-
         from db.models.camera import Camera
         from db.models.incident import Incident
 

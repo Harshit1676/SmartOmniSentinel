@@ -1,8 +1,8 @@
 """initial_schema
 
-Revision ID: ee1f644a0850
+Revision ID: 7d9fc0300ad1
 Revises: 
-Create Date: 2026-05-09 15:27:34.161036
+Create Date: 2026-09-19 02:18:17.325454
 
 """
 from __future__ import annotations
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = 'ee1f644a0850'
+revision: str = '7d9fc0300ad1'
 down_revision: Union[str, None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -31,7 +31,7 @@ def upgrade() -> None:
     sa.Column('target_id', sa.UUID(), nullable=True),
     sa.Column('detail', sa.JSON(), nullable=True),
     sa.Column('ip_address', sa.String(length=45), nullable=True),
-    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.PrimaryKeyConstraint('id')
     )
     with op.batch_alter_table('audit_log', schema=None) as batch_op:
@@ -51,8 +51,8 @@ def upgrade() -> None:
     sa.Column('is_active', sa.Boolean(), nullable=False),
     sa.Column('deployed_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('id', sa.UUID(), nullable=False),
-    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
-    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('name')
     )
@@ -69,11 +69,27 @@ def upgrade() -> None:
     sa.Column('escalation_timeout_seconds', sa.SmallInteger(), nullable=False),
     sa.Column('is_default', sa.Boolean(), nullable=False),
     sa.Column('id', sa.UUID(), nullable=False),
-    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
-    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('name')
     )
+    op.create_table('users',
+    sa.Column('email', sa.String(length=200), nullable=False),
+    sa.Column('hashed_password', sa.String(length=200), nullable=False),
+    sa.Column('full_name', sa.String(length=200), nullable=False),
+    sa.Column('role', sa.Enum('ADMIN', 'SUPERVISOR', 'GUARD', 'VIEWER', name='user_role_enum'), nullable=False),
+    sa.Column('is_active', sa.Boolean(), nullable=False),
+    sa.Column('last_login_at', sa.DateTime(timezone=True), nullable=True),
+    sa.Column('id', sa.UUID(), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.PrimaryKeyConstraint('id')
+    )
+    with op.batch_alter_table('users', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_users_email'), ['email'], unique=True)
+        batch_op.create_index(batch_op.f('ix_users_role'), ['role'], unique=False)
+
     op.create_table('zone_configs',
     sa.Column('name', sa.String(length=100), nullable=False),
     sa.Column('description', sa.Text(), nullable=True),
@@ -81,8 +97,8 @@ def upgrade() -> None:
     sa.Column('suppress_event_types', sa.JSON(), nullable=True),
     sa.Column('peak_hours_schedule', sa.JSON(), nullable=True),
     sa.Column('id', sa.UUID(), nullable=False),
-    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
-    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('name')
     )
@@ -97,8 +113,8 @@ def upgrade() -> None:
     sa.Column('fps_target', sa.SmallInteger(), nullable=False),
     sa.Column('notes', sa.Text(), nullable=True),
     sa.Column('id', sa.UUID(), nullable=False),
-    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
-    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.ForeignKeyConstraint(['threshold_profile_id'], ['threshold_profiles.id'], ondelete='SET NULL'),
     sa.ForeignKeyConstraint(['zone_id'], ['zone_configs.id'], ondelete='SET NULL'),
     sa.PrimaryKeyConstraint('id')
@@ -125,9 +141,10 @@ def upgrade() -> None:
     sa.Column('review_action', sa.Enum('CONFIRM', 'DISMISS', 'ESCALATE', 'FALSE_POSITIVE', name='review_action_enum'), nullable=True),
     sa.Column('is_locked', sa.Boolean(), nullable=False),
     sa.Column('retention_days', sa.SmallInteger(), nullable=False),
+    sa.Column('notes', sa.Text(), nullable=True),
     sa.Column('id', sa.UUID(), nullable=False),
-    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
-    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.ForeignKeyConstraint(['camera_id'], ['cameras.id'], ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['model_version_id'], ['model_versions.id'], ondelete='SET NULL'),
     sa.ForeignKeyConstraint(['reviewer_id'], ['users.id'], ondelete='SET NULL'),
@@ -150,8 +167,8 @@ def upgrade() -> None:
     sa.Column('escalated_from_id', sa.UUID(), nullable=True),
     sa.Column('escalation_reason', sa.String(length=200), nullable=True),
     sa.Column('id', sa.UUID(), nullable=False),
-    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
-    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.ForeignKeyConstraint(['escalated_from_id'], ['alerts.id'], ondelete='SET NULL'),
     sa.ForeignKeyConstraint(['incident_id'], ['incidents.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id')
@@ -171,8 +188,8 @@ def upgrade() -> None:
     sa.Column('retention_tag', sa.Enum('TEMP_72H', 'STANDARD_30D', 'LONG_365D', 'PERMANENT', name='retention_tag_enum'), nullable=False),
     sa.Column('expires_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('id', sa.UUID(), nullable=False),
-    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
-    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.ForeignKeyConstraint(['incident_id'], ['incidents.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id')
     )
@@ -186,8 +203,8 @@ def upgrade() -> None:
     sa.Column('notes', sa.Text(), nullable=True),
     sa.Column('confidence_override', sa.Float(), nullable=True),
     sa.Column('id', sa.UUID(), nullable=False),
-    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
-    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.ForeignKeyConstraint(['incident_id'], ['incidents.id'], ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['reviewer_id'], ['users.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id')
@@ -196,43 +213,11 @@ def upgrade() -> None:
         batch_op.create_index(batch_op.f('ix_review_actions_action'), ['action'], unique=False)
         batch_op.create_index(batch_op.f('ix_review_actions_incident_id'), ['incident_id'], unique=False)
 
-    with op.batch_alter_table('users', schema=None) as batch_op:
-        batch_op.alter_column('id',
-               existing_type=sa.NUMERIC(),
-               type_=sa.UUID(),
-               existing_nullable=False)
-        batch_op.alter_column('created_at',
-               existing_type=sa.DATETIME(),
-               nullable=False,
-               existing_server_default=sa.text('(CURRENT_TIMESTAMP)'))
-        batch_op.alter_column('updated_at',
-               existing_type=sa.DATETIME(),
-               nullable=False,
-               existing_server_default=sa.text('(CURRENT_TIMESTAMP)'))
-        batch_op.drop_index('ix_users_email')
-        batch_op.create_index(batch_op.f('ix_users_email'), ['email'], unique=True)
-
     # ### end Alembic commands ###
 
 
 def downgrade() -> None:
     # ### commands auto generated by Alembic - please adjust! ###
-    with op.batch_alter_table('users', schema=None) as batch_op:
-        batch_op.drop_index(batch_op.f('ix_users_email'))
-        batch_op.create_index('ix_users_email', ['email'], unique=False)
-        batch_op.alter_column('updated_at',
-               existing_type=sa.DATETIME(),
-               nullable=True,
-               existing_server_default=sa.text('(CURRENT_TIMESTAMP)'))
-        batch_op.alter_column('created_at',
-               existing_type=sa.DATETIME(),
-               nullable=True,
-               existing_server_default=sa.text('(CURRENT_TIMESTAMP)'))
-        batch_op.alter_column('id',
-               existing_type=sa.UUID(),
-               type_=sa.NUMERIC(),
-               existing_nullable=False)
-
     with op.batch_alter_table('review_actions', schema=None) as batch_op:
         batch_op.drop_index(batch_op.f('ix_review_actions_incident_id'))
         batch_op.drop_index(batch_op.f('ix_review_actions_action'))
@@ -262,6 +247,11 @@ def downgrade() -> None:
 
     op.drop_table('cameras')
     op.drop_table('zone_configs')
+    with op.batch_alter_table('users', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_users_role'))
+        batch_op.drop_index(batch_op.f('ix_users_email'))
+
+    op.drop_table('users')
     op.drop_table('threshold_profiles')
     op.drop_table('model_versions')
     with op.batch_alter_table('audit_log', schema=None) as batch_op:

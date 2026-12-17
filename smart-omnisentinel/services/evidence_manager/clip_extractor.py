@@ -46,6 +46,11 @@ class ClipRequest:
 
 _active_clip_tasks = set()
 
+async def wait_for_extractions() -> None:
+    if _active_clip_tasks:
+        await asyncio.gather(*tuple(_active_clip_tasks))
+
+
 async def request_clip_extraction(
     incident_id: uuid.UUID,
     camera_id: str,
@@ -236,6 +241,12 @@ async def _persist_evidence_clip(
     factory = get_session_factory()
     try:
         async with factory() as db:
+            from db.models.incident import Incident
+            from sqlalchemy import select
+            locked = await db.scalar(
+                select(Incident.is_locked).where(Incident.id == incident_id).with_for_update()
+            )
+            lock = lock or bool(locked)
             clip = EvidenceClip(
                 incident_id=incident_id,
                 file_path=file_path,

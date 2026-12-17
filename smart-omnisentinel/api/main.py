@@ -11,6 +11,8 @@ import json
 import os
 import asyncio
 import sqlalchemy
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
 from typing import AsyncIterator
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
@@ -195,6 +197,10 @@ def create_app() -> FastAPI:
     app.include_router(ws.router, prefix=API_PREFIX)
     app.include_router(config_api_router.router, prefix=API_PREFIX)
     app.include_router(status_router.router, prefix=API_PREFIX)
+
+    if settings.app_env == "development":
+        dashboard = Path(__file__).resolve().parents[1] / "dashboard"
+        app.mount("/dashboard", StaticFiles(directory=dashboard, html=True), name="dashboard")
 
     return app
 

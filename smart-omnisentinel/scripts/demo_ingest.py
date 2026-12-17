@@ -436,7 +436,7 @@ async def run_ingest(
 
     print(f"  Loading TemporalClassifier on {device_str.upper()} ...", end=" ", flush=True)
     clf = TemporalClassifier()
-    ckpt = torch.load(checkpoint, map_location=device_str)
+    ckpt = torch.load(checkpoint, map_location=device_str, weights_only=True)
     clf.load_state_dict(ckpt["model_state_dict"])
     clf.eval()
     clf.to(device)
@@ -462,29 +462,36 @@ async def run_ingest(
             print("  [WARN] violence_model.onnx not found! Falling back to POSE engine.")
             engine = "pose"
 
-    # Get demo camera ID
-    camera_id = await get_or_create_demo_camera(camera_name)
-    camera_id_str = str(camera_id)
-    print(f"  Camera ID  : {camera_id}")
-    print()
-    print("  Pipeline   : YOLO-Pose → GRU Temporal → Smoothing → DB + Evidence")
-    print("  Evidence   : Snapshots → evidence_storage/snapshots/")
-    print("               Clips    → evidence_storage/clips/")
-    print("  Inserting detections → demo.db")
-    print("  (Dashboard will update live via WebSocket)")
-    print("  Press Ctrl+C to stop.")
-    print("=" * 56 + "\n")
-
     if str(video_path).isdigit():
         src = int(video_path)
-        cap = cv2.VideoCapture(src, cv2.CAP_DSHOW)
+        cap = cv2.VideoCapture(src, cv2.CAP_MSMF if os.name == "nt" else cv2.CAP_ANY)
+        if not cap.isOpened() and os.name == "nt":
+            cap.release()
+            cap = cv2.VideoCapture(src, cv2.CAP_DSHOW)
     else:
         src = video_path
         cap = cv2.VideoCapture(src)
 
     if not cap.isOpened():
-        print(f"ERROR: Cannot open: {video_path}")
-        return
+        raise RuntimeError(f"Cannot open video source: {video_path}")
+
+    # Get demo camera ID
+    camera_id = await get_or_create_demo_camera(camera_name)
+    camera_id_str = str(camera_id)
+    if live_frame_path:
+        source = Path(live_frame_path).with_suffix(".source.json")
+        pending = source.with_suffix(".tmp")
+        pending.write_text(json.dumps({"camera_id": camera_id_str}), encoding="utf8")
+        os.replace(pending, source)
+    print(f"  Camera ID  : {camera_id}")
+    print()
+    print("  Pipeline   : YOLO-Pose → GRU Temporal → Smoothing → DB + Evidence")
+    print("  Evidence   : Snapshots → evidence_storage/snapshots/")
+    print("               Clips    → evidence_storage/clips/")
+    print("  Writing detections to the configured database")
+    print("  (Dashboard will update live via WebSocket)")
+    print("  Press Ctrl+C to stop.")
+    print("=" * 56 + "\n")
 
     src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) if not isinstance(src, int) and not str(src).isdigit() else 0
@@ -508,6 +515,11 @@ async def run_ingest(
         while True:
             ret, frame = cap.read()
             if not ret:
+                if isinstance(src, str) and Path(src).is_file():
+                    from services.evidence_manager.clip_extractor import wait_for_extractions
+                    await wait_for_extractions()
+                    print("  Playback complete.")
+                    break
                 # If it's a live camera, don't infinitely loop if it fails
                 if isinstance(src, int) or str(src).isdigit():
                     print("\nERROR: Cannot grab frame from webcam. Is it being used by another program?")
@@ -535,7 +547,6 @@ async def run_ingest(
             if live_frame_path:
                 tmp_frame_path = live_frame_path + ".tmp.jpg"
                 if cv2.imwrite(tmp_frame_path, frame):
-                    import time
                     for _ in range(5):
                         try:
                             os.replace(tmp_frame_path, live_frame_path)
@@ -549,7 +560,7 @@ async def run_ingest(
 
             # ── Progress print ────────────────────────────────────────────────
             if processed % 10 == 0:
-                n_detected = len(results[0].keypoints.xyn) if (results and results[0].keypoints is not None) else 0
+                n_detected = len(results[0].boxes) if results and results[0].boxes is not None else 0
                 n_tracks   = len(states)
                 print(f"  [Progress] frame={processed} detected={n_detected} active_tracks={n_tracks}", flush=True)
 
@@ -626,7 +637,8 @@ async def run_ingest(
                         )
 
                 now = time.time()
-                if violent_track_id is not None and (now - last_alert_ts) >= ALERT_COOLDOWN_SECS:
+                replay_already_flagged = camera_name in {"Class Demo", "Recorded Sample"} and total_inserted > 0
+                if violent_track_id is not None and not replay_already_flagged and (now - last_alert_ts) >= ALERT_COOLDOWN_SECS:
                     last_alert_ts = now
                     people = len(track_ids)
 

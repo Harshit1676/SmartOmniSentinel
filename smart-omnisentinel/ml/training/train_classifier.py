@@ -187,9 +187,9 @@ def evaluate(
         precision = tp / (tp + fp + 1e-6)
         recall = tp / (tp + fn + 1e-6)
         f1 = 2 * precision * recall / (precision + recall + 1e-6)
-        metrics[f"{name}_precision"] = precision
-        metrics[f"{name}_recall"] = recall
-        metrics[f"{name}_f1"] = f1
+        metrics[f"{name}_precision"] = float(precision)
+        metrics[f"{name}_recall"] = float(recall)
+        metrics[f"{name}_f1"] = float(f1)
 
     return metrics
 
@@ -226,6 +226,9 @@ def main(args: argparse.Namespace) -> None:
 
     # Model
     model = TemporalClassifier().to(device)
+    if args.init_checkpoint:
+        checkpoint = torch.load(args.init_checkpoint, map_location=device, weights_only=True)
+        model.load_state_dict(checkpoint["model_state_dict"])
     total_params = sum(p.numel() for p in model.parameters())
     print(f"Model parameters: {total_params:,}")
 
@@ -248,9 +251,9 @@ def main(args: argparse.Namespace) -> None:
         scheduler.step()
 
         # Use mean of per-class F1 as primary metric
-        val_f1 = np.mean([
+        val_f1 = float(np.mean([
             val_metrics.get(f"{c}_f1", 0.0) for c in CLASS_NAMES
-        ])
+        ]))
 
         elapsed = time.time() - t0
         print(
@@ -282,6 +285,7 @@ def main(args: argparse.Namespace) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train SmartOmniSentinel Temporal Classifier")
     parser.add_argument("--data_root", type=str, default="data/processed")
+    parser.add_argument("--init_checkpoint", help="Initialize model weights from a trusted checkpoint for fine-tuning")
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch_size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1e-3)

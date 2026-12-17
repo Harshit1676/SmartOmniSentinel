@@ -1,5 +1,5 @@
-# ML Training — Confirmed Fights
+# ML Training â€” Confirmed Fights
 Auto-populated by SmartOmniSentinel review pipeline.
 
 **Total clips:** 1
-**Last updated:** 2026-07-29 17:02:24
+**Last updated:** 2026-12-17 14:23:43
